@@ -1,0 +1,6 @@
+{
+  "name": "KNOCK KNOCK",
+  "description": "深夜の古い日本のマンションを舞台にした、ドアスコープを覗いて訪問者を見極める一人称和風ホラーゲーム。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
