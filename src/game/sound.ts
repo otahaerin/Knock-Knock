@@ -493,6 +493,22 @@ class HorrorSoundEngine {
         suzuki: 256,
         watanabe: 218,
         ito: 288,
+        kato: 158,
+        yoshida: 126,
+        yamada: 132,
+        sasaki: 242,
+        yamaguchi: 148,
+        matsumoto: 224,
+        inoue: 152,
+        kimura: 166,
+        hayashi: 212,
+        shimizu: 120,
+        fujimoto: 160,
+        morita: 210,
+        okada: 170,
+        nakagawa: 128,
+        ikeda: 116,
+        sakurai: 236,
       };
       const base = basePitchMap[characterId] ?? 180;
       const freq = base * (0.9 + Math.random() * 0.22);

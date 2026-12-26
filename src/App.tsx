@@ -159,7 +159,8 @@ export function App() {
       setScreenBlackout(false);
       setPhase('PEEPHOLE');
 
-      const anomaly = currentEncounter.anomaly;
+      const isVisual = currentEncounter.anomalyMode === 'visual';
+      const anomaly = isVisual ? currentEncounter.anomaly : null;
       if (anomaly === 'head_tilt' && nextPeekCount === 1) {
         soundEngine.playHeartbeat();
         soundEngine.playEerieSting();
@@ -185,9 +186,16 @@ export function App() {
     }, 150);
   }, [currentEncounter, peekCount, phase, schedule]);
 
-  // Timed natural horror shifts inside peephole (paused gently during dialogue reading)
+  // Timed natural horror shifts inside peephole (strictly visual-mode ghosts only!)
   useEffect(() => {
-    if (phase !== 'PEEPHOLE' || !currentEncounter || isTalking) return;
+    if (
+      phase !== 'PEEPHOLE' ||
+      !currentEncounter ||
+      currentEncounter.anomalyMode !== 'visual' ||
+      isTalking
+    ) {
+      return;
+    }
 
     const localTimers: number[] = [];
     const { anomaly } = currentEncounter;
@@ -266,6 +274,7 @@ export function App() {
         characterId: currentEncounter.character.id,
         isGhost: currentEncounter.isGhost,
         anomaly: currentEncounter.anomaly,
+        anomalyMode: currentEncounter.anomalyMode,
         questionId,
         askCountForThisQuestion: nextCount,
         lastQuestionId: lastEntry?.questionId ?? null,
@@ -287,15 +296,8 @@ export function App() {
         setHasIntroduced(true);
       }
 
-      if (isEerieCue) {
-        setIsTenseReaction(true);
-        if (questionId === 'repeat' || nextCount >= 2) {
-          soundEngine.playFlickerBuzz();
-          engineRef.current?.triggerTensionFlicker();
-        }
-      } else {
-        setIsTenseReaction(false);
-      }
+      // Dialogue-only cues stay strictly inside speech (no visual flicker/zoom overlap)
+      setIsTenseReaction(isEerieCue);
     },
     [askCounts, currentEncounter, dialogueLog, phase]
   );
@@ -311,6 +313,7 @@ export function App() {
       setPhase('ROOM');
 
       if (
+        currentEncounter.anomalyMode === 'visual' &&
         currentEncounter.anomaly === 'second_peek' &&
         peekCount === 1 &&
         !secondPeekScratchFiredRef.current
@@ -474,10 +477,10 @@ export function App() {
               深夜、玄関のドアが鳴った。
             </p>
             <p className="mt-5 text-xs tracking-[0.18em] text-[#9a9488]">
-              全9名の訪問者 · 各10種の異変
+              全25名の訪問者 · 異変は見た目か会話のどちらか
             </p>
             <p className="mt-4 text-xs sm:text-[13px] leading-relaxed tracking-wide text-[#a8a298] max-w-sm">
-              ドアスコープを覗き、仕草・光・影とドア越しの会話から見極めよ。
+              ドアスコープを覗き、見た目か会話のどちらか一方に現れる異変を見極めよ。
               <br />
               違和感があれば離れて、もう一度確かめること。
             </p>

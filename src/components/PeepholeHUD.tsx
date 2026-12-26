@@ -63,7 +63,7 @@ export function PeepholeHUD({
       if (idx % 3 === 1 && idx < full.length - 1) {
         const ch = full[idx];
         if (ch !== '「' && ch !== '」' && ch !== '…' && ch !== '。' && ch !== '、' && ch !== ' ') {
-          soundEngine.playMuffledVoice(encounter.character.id, encounter.isGhost && isTenseReaction);
+          soundEngine.playMuffledVoice(encounter.character.id, false);
         }
       }
       if (idx >= full.length) {

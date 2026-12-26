@@ -32,6 +32,19 @@ const ANOMALY_IMAGE_KINDS = [
   'person_shadow.png',
 ];
 
+/** 事前切り抜き済みの異変画像を持つ初期9キャラクター */
+const LAYERED_CHARACTER_IDS = new Set([
+  'sato',
+  'takahashi',
+  'nakamura',
+  'tanaka',
+  'yamamoto',
+  'suzuki',
+  'watanabe',
+  'kobayashi',
+  'ito',
+]);
+
 /** 浮遊の高さ（元画像の一辺に対する割合） */
 const FLOAT_LIFT = 0.016;
 
@@ -49,6 +62,22 @@ const PERSON_POS: Record<string, { x: number; feet: number; top: number }> = {
   watanabe: { x: 514, feet: 860, top: 329 },
   kobayashi: { x: 518, feet: 868, top: 278 },
   ito: { x: 522, feet: 849, top: 372 },
+  kato: { x: 512, feet: 832, top: 336 },
+  yoshida: { x: 512, feet: 840, top: 328 },
+  yamada: { x: 512, feet: 860, top: 322 },
+  sasaki: { x: 512, feet: 860, top: 322 },
+  yamaguchi: { x: 512, feet: 852, top: 330 },
+  matsumoto: { x: 512, feet: 845, top: 336 },
+  inoue: { x: 516, feet: 903, top: 315 },
+  kimura: { x: 516, feet: 866, top: 326 },
+  hayashi: { x: 520, feet: 880, top: 364 },
+  shimizu: { x: 513, feet: 886, top: 305 },
+  fujimoto: { x: 512, feet: 840, top: 325 },
+  morita: { x: 512, feet: 825, top: 340 },
+  okada: { x: 514, feet: 860, top: 332 },
+  nakagawa: { x: 512, feet: 852, top: 336 },
+  ikeda: { x: 512, feet: 892, top: 308 },
+  sakurai: { x: 512, feet: 840, top: 318 },
 };
 
 const DEFAULT_SNAPSHOT: EngineSnapshot = {
@@ -76,6 +105,22 @@ const SAFE_CROP_SCALE: Record<string, number> = {
   watanabe: 1.5,
   kobayashi: 1.5,
   ito: 1.52,
+  kato: 1.56,
+  yoshida: 1.56,
+  yamada: 1.56,
+  sasaki: 1.58,
+  yamaguchi: 1.58,
+  matsumoto: 1.58,
+  inoue: 1.48,
+  kimura: 1.54,
+  hayashi: 1.52,
+  shimizu: 1.5,
+  fujimoto: 1.54,
+  morita: 1.58,
+  okada: 1.56,
+  nakagawa: 1.58,
+  ikeda: 1.48,
+  sakurai: 1.56,
 };
 
 /** Subtle vertical crop anchor (%) so head + shoes + full floor shadow sit clearly inside the lens */
@@ -89,6 +134,22 @@ const SAFE_CROP_Y_OFFSET: Record<string, number> = {
   watanabe: 0.052,
   kobayashi: 0.054,
   ito: 0.054,
+  kato: 0.052,
+  yoshida: 0.055,
+  yamada: 0.058,
+  sasaki: 0.058,
+  yamaguchi: 0.056,
+  matsumoto: 0.054,
+  inoue: 0.058,
+  kimura: 0.054,
+  hayashi: 0.058,
+  shimizu: 0.056,
+  fujimoto: 0.054,
+  morita: 0.052,
+  okada: 0.056,
+  nakagawa: 0.056,
+  ikeda: 0.058,
+  sakurai: 0.052,
 };
 
 function makeRadialCanvas(size: number, stops: Array<[number, string]>): HTMLCanvasElement {
@@ -301,13 +362,19 @@ class MainHorrorScene extends Phaser.Scene {
   private visitorContainer!: Phaser.GameObjects.Container;
   private visitorSprite!: Phaser.GameObjects.Image;
   private visitorFallbackGfx!: Phaser.GameObjects.Graphics;
+  private silhouetteGfx!: Phaser.GameObjects.Graphics;
+  private behindGfx!: Phaser.GameObjects.Graphics;
   private floatPerson!: Phaser.GameObjects.Image;
   private shownCreepStep = 0;
   private floorShadowLift!: Phaser.GameObjects.Image;
+  private hollowEyeLeft!: Phaser.GameObjects.Ellipse;
+  private hollowEyeRight!: Phaser.GameObjects.Ellipse;
+  private splitMouthGfx!: Phaser.GameObjects.Ellipse;
   private browShade!: Phaser.GameObjects.Image;
   private blinkLeft!: Phaser.GameObjects.Rectangle;
   private blinkRight!: Phaser.GameObjects.Rectangle;
   private corridorLightBeam!: Phaser.GameObjects.Image;
+  private bloodTintRect!: Phaser.GameObjects.Rectangle;
   private corridorDarken!: Phaser.GameObjects.Rectangle;
   private hallwayDust: DustMote[] = [];
   private noiseBand!: Phaser.GameObjects.Image;
@@ -361,6 +428,7 @@ class MainHorrorScene extends Phaser.Scene {
       this.load.image(`char_${ch.id}`, ch.image);
     }
     for (const ch of CHARACTERS) {
+      if (!LAYERED_CHARACTER_IDS.has(ch.id)) continue;
       for (const file of ANOMALY_IMAGE_KINDS) {
         this.load.image(`${ch.id}_${file.split('.')[0]}`, `/src/assets/images/${ch.id}_${file}`);
       }
@@ -475,6 +543,8 @@ class MainHorrorScene extends Phaser.Scene {
     this.visitorContainer = this.add.container(0, 0);
     this.visitorFallbackGfx = this.add.graphics();
     this.visitorSprite = this.add.image(0, 0, 'proc_grain');
+    this.behindGfx = this.add.graphics();
+    this.silhouetteGfx = this.add.graphics();
 
     // 浮遊の異変: 影を描いた背景の上に、人物だけを重ねる
     this.floatPerson = this.add.image(0, 0, 'proc_grain').setVisible(false);
@@ -482,6 +552,9 @@ class MainHorrorScene extends Phaser.Scene {
     // Natural static shadow erasure lift (only shown for no_shadow anomaly)
     this.floorShadowLift = this.add.image(0, 0, 'proc_shadow_lift').setAlpha(0);
 
+    this.hollowEyeLeft = this.add.ellipse(0, 0, 8, 6, 0x050506, 0);
+    this.hollowEyeRight = this.add.ellipse(0, 0, 8, 6, 0x050506, 0);
+    this.splitMouthGfx = this.add.ellipse(0, 0, 12, 5, 0x050405, 0);
     this.browShade = this.add.image(0, 0, 'proc_brow_shade').setAlpha(0);
     this.blinkLeft = this.add.rectangle(0, 0, 6, 2, 0x8f7968, 0);
     this.blinkRight = this.add.rectangle(0, 0, 6, 2, 0x8f7968, 0);
@@ -489,9 +562,14 @@ class MainHorrorScene extends Phaser.Scene {
     this.visitorContainer.add([
       this.visitorFallbackGfx,
       this.visitorSprite,
+      this.behindGfx,
+      this.silhouetteGfx,
       this.floatPerson,
       this.floorShadowLift,
       this.browShade,
+      this.hollowEyeLeft,
+      this.hollowEyeRight,
+      this.splitMouthGfx,
       this.blinkLeft,
       this.blinkRight,
     ]);
@@ -502,11 +580,13 @@ class MainHorrorScene extends Phaser.Scene {
       .setBlendMode(Phaser.BlendModes.ADD)
       .setAlpha(0.52);
 
+    this.bloodTintRect = this.add.rectangle(0, 0, 1000, 1000, 0x6e0e0e, 0);
     this.corridorDarken = this.add.rectangle(0, 0, 1000, 1000, 0x040505, 0);
 
     this.peepWorld.add([
       this.visitorContainer,
       this.corridorLightBeam,
+      this.bloodTintRect,
       this.corridorDarken,
     ]);
 
@@ -598,6 +678,7 @@ class MainHorrorScene extends Phaser.Scene {
       const key = this.getVisitorTextureKey(next.encounter);
       if (this.lastCharacterKey !== key) {
         this.lastCharacterKey = key;
+        this.shownCreepStep = 0;
         if (this.textures.exists(key) && !this.failedKeys.has(key)) {
           this.visitorSprite.setTexture(key);
           this.visitorSprite.setVisible(true);
@@ -666,6 +747,12 @@ class MainHorrorScene extends Phaser.Scene {
     }
 
     this.floatPerson.setVisible(false);
+    this.behindGfx.clear();
+    this.hollowEyeLeft.setAlpha(0);
+    this.hollowEyeRight.setAlpha(0);
+    this.splitMouthGfx.setAlpha(0);
+    this.bloodTintRect.setAlpha(0);
+    this.visitorContainer.setRotation(0);
     this.lastCharacterKey = ''; // 次の覗きで画像を選び直す
 
     this.blinkLeft.setAlpha(0);
@@ -871,6 +958,7 @@ class MainHorrorScene extends Phaser.Scene {
     this.vignetteImg.setPosition(cx, cy).setDisplaySize(diam * 1.01, diam * 1.01);
     this.lensGlareImg.setPosition(cx, cy).setDisplaySize(diam, diam);
     this.grainTile.setPosition(cx, cy).setSize(diam * 1.04, diam * 1.04);
+    this.bloodTintRect.setPosition(cx, cy).setSize(diam * 1.1, diam * 1.1);
     this.corridorDarken.setPosition(cx, cy).setSize(diam * 1.1, diam * 1.1);
     this.corridorLightBeam.setPosition(cx, cy - r * 0.18).setDisplaySize(diam * 1.02, diam * 1.02);
 
@@ -895,14 +983,27 @@ class MainHorrorScene extends Phaser.Scene {
     g.fillStyle(0x141718, 1);
     g.fillRoundedRect(-r * 0.16, -r * 0.12, r * 0.32, r * 0.56, 12);
     g.fillEllipse(0, -r * 0.25, r * 0.19, r * 0.24);
-    if (encounter.anomaly !== 'no_shadow') {
+    if (this.getVisualAnomaly(encounter) !== 'no_shadow') {
       g.fillStyle(0x060706, 0.68);
       g.fillEllipse(0, r * 0.44, r * 0.36, r * 0.1);
     }
   }
 
+  /** Returns the anomaly ONLY when anomalyMode === 'visual' (dialogue-only ghosts stay 100% visually normal). */
+  private getVisualAnomaly(encounter: VisitorEncounter | null) {
+    if (!encounter || !encounter.isGhost || encounter.anomalyMode !== 'visual') {
+      return null;
+    }
+    return encounter.anomaly;
+  }
+
   /** 専用画像があればそれを、なければ通常の写真を使う */
-  private getVisitorTextureKey({ character, anomaly }: VisitorEncounter): string {
+  private getVisitorTextureKey(encounter: VisitorEncounter): string {
+    const { character } = encounter;
+    const anomaly = this.getVisualAnomaly(encounter);
+    if (character.isSilhouette) {
+      return `char_${character.id}`;
+    }
     const usable = (k: string) => this.textures.exists(k) && !this.failedKeys.has(k);
     const own = (kind: string) => `${character.id}_${kind}`;
     if (anomaly === 'no_shadow' && usable(own('no_shadow'))) return own('no_shadow');
@@ -923,7 +1024,8 @@ class MainHorrorScene extends Phaser.Scene {
 
   private getDesiredZoom(): number {
     if (!this.snap.encounter) return 1.6;
-    const { character, anomaly } = this.snap.encounter;
+    const { character } = this.snap.encounter;
+    const anomaly = this.getVisualAnomaly(this.snap.encounter);
     const base = this.getSafeScale(character.id);
 
     if (this.scareActiveRunning) {
@@ -939,11 +1041,8 @@ class MainHorrorScene extends Phaser.Scene {
       return base * 1.18;
     }
     // 専用画像がある場合は、画面全体ではなく人物だけを近づける
-    if (anomaly === 'creeping_closer' && this.snap.creepStep > 0 && !this.floatPerson.visible) {
-      return base * (1 + Math.min(this.snap.creepStep, 3) * 0.045);
-    }
-    if (this.snap.isTenseReaction && this.snap.isTalking) {
-      return base * 1.05;
+    if (anomaly === 'creeping_closer' && this.snap.creepStep > 0 && !this.floatPerson.visible && !character.isSilhouette) {
+      return base * (1 + Math.min(this.snap.creepStep, 3) * 0.085);
     }
     // Keep full feet + natural floor shadow cleanly visible inside circular lens
     return base;
@@ -952,7 +1051,8 @@ class MainHorrorScene extends Phaser.Scene {
   private configureVisualCueLayers(snap: EngineSnapshot): void {
     const enc = snap.encounter;
     if (!enc) return;
-    const { character, anomaly } = enc;
+    const { character } = enc;
+    const anomaly = this.getVisualAnomaly(enc);
 
     const isNoShadow = anomaly === 'no_shadow';
     const isSecondPeekRevealed = anomaly === 'second_peek' && snap.peekCount >= 2;
@@ -960,17 +1060,23 @@ class MainHorrorScene extends Phaser.Scene {
 
     const textureKey = this.getVisitorTextureKey(enc);
     const personKey =
-      textureKey === `${character.id}_floating_bg` ? `${character.id}_person`
-      : textureKey === `${character.id}_bg` ? `${character.id}_person_shadow`
-      : null;
+      !character.isSilhouette && textureKey === `${character.id}_floating_bg`
+        ? `${character.id}_person`
+        : !character.isSilhouette && textureKey === `${character.id}_bg`
+        ? `${character.id}_person_shadow`
+        : null;
     this.floatPerson.setVisible(personKey !== null);
     if (personKey) this.floatPerson.setTexture(personKey);
 
-    // 専用画像がないキャラクターだけ、従来のぼかしで影を消す
-    const needsLift = isNoShadow && character.nativeHasShadow && textureKey !== `${character.id}_no_shadow`;
+    // 専用画像がないキャラクターはぼかしで影を消す（シルエットは描画側で影を消す）
+    const needsLift =
+      !character.isSilhouette &&
+      isNoShadow &&
+      character.nativeHasShadow &&
+      textureKey !== `${character.id}_no_shadow`;
     this.floorShadowLift.setAlpha(needsLift ? 0.96 : 0);
 
-    // Subtle photographic brow shadow during uncanny stare shifts (no painted cutouts)
+    // Subtle photographic brow shadow during uncanny stare shifts (never on dialogue-only ghosts!)
     const browAlpha = isSecondPeekRevealed
       ? 0.58
       : isMorphRevealed
@@ -979,6 +1085,99 @@ class MainHorrorScene extends Phaser.Scene {
       ? 0.34
       : 0;
     this.browShade.setAlpha(browAlpha);
+  }
+
+  private drawSilhouetteVisitor(
+    character: VisitorEncounter['character'],
+    anomaly: VisitorEncounter['anomaly'],
+    baseDisp: number,
+    breatheY: number,
+    creepScale: number,
+    secondPeekZoom: boolean
+  ): void {
+    const g = this.silhouetteGfx;
+    g.clear();
+    if (!character.isSilhouette) return;
+
+    const variant = character.silhouetteVariant ?? 'newspaper';
+    const cx = 0;
+    const feetY = ((character.feetY / 100) - 0.5) * baseDisp;
+    const unit = baseDisp * 0.001 * (secondPeekZoom ? 1.18 : 1) * creepScale;
+    const liftY = anomaly === 'floating' ? -FLOAT_LIFT * baseDisp * 1.15 : 0;
+    const bodyBaseY = feetY + liftY + breatheY;
+
+    // 1. Natural floor shadow (hidden for no_shadow!)
+    if (anomaly !== 'no_shadow') {
+      g.fillStyle(0x040505, anomaly === 'floating' ? 0.36 : 0.68);
+      g.fillEllipse(cx, feetY + unit * 20, unit * 145, unit * 36);
+    }
+
+    // 2. Behind second figure (strictly on behind_figure visual anomaly!)
+    if (anomaly === 'behind_figure') {
+      const side = character.behindSide === 'left' ? -1 : 1;
+      const bx = cx + side * unit * 68;
+      g.fillStyle(0x070809, 0.86);
+      g.fillEllipse(bx, bodyBaseY - unit * 380, unit * 52, unit * 64);
+      g.fillRoundedRect(bx - unit * 42, bodyBaseY - unit * 340, unit * 84, unit * 260, unit * 24);
+      g.fillRect(bx - unit * 32, bodyBaseY - unit * 90, unit * 22, unit * 90);
+      g.fillRect(bx + unit * 10, bodyBaseY - unit * 90, unit * 22, unit * 90);
+    }
+
+    const col = 0x0b0d0e;
+    const edgeCol = 0x202624;
+
+    // Legs & shoes
+    g.fillStyle(col, 0.96);
+    g.fillRoundedRect(cx - unit * 38, bodyBaseY - unit * 168, unit * 30, unit * 160, unit * 6);
+    g.fillRoundedRect(cx + unit * 8, bodyBaseY - unit * 168, unit * 30, unit * 160, unit * 6);
+    g.fillEllipse(cx - unit * 24, bodyBaseY - unit * 6, unit * 38, unit * 18);
+    g.fillEllipse(cx + unit * 24, bodyBaseY - unit * 6, unit * 38, unit * 18);
+
+    // Torso / Coat / Shoulders
+    const shoulderW = variant === 'guard' ? 128 : variant === 'stylist' ? 102 : 114;
+    const torsoH = variant === 'stylist' ? 215 : 185;
+    g.fillStyle(col, 0.97);
+    g.lineStyle(Math.max(1, unit * 1.4), edgeCol, 0.55);
+    g.fillRoundedRect(cx - unit * (shoulderW / 2), bodyBaseY - unit * (150 + torsoH), unit * shoulderW, unit * torsoH, unit * 24);
+    g.strokeRoundedRect(cx - unit * (shoulderW / 2), bodyBaseY - unit * (150 + torsoH), unit * shoulderW, unit * torsoH, unit * 24);
+
+    // Subtle arms + prop silhouette per role
+    if (variant === 'newspaper') {
+      g.fillRoundedRect(cx + unit * 36, bodyBaseY - unit * 255, unit * 34, unit * 82, unit * 8);
+    } else if (variant === 'postal') {
+      g.fillRoundedRect(cx - unit * 62, bodyBaseY - unit * 242, unit * 44, unit * 56, unit * 8);
+    } else if (variant === 'stylist') {
+      g.fillRoundedRect(cx + unit * 32, bodyBaseY - unit * 228, unit * 26, unit * 72, unit * 6);
+    } else if (variant === 'guard') {
+      g.fillRoundedRect(cx + unit * 52, bodyBaseY - unit * 220, unit * 16, unit * 58, unit * 5);
+    }
+
+    // Neck & Head (unnatural tilt when head_tilt anomaly!)
+    const headBaseY = bodyBaseY - unit * 368;
+    const tiltRad = anomaly === 'head_tilt' ? (character.behindSide === 'left' ? -0.44 : 0.44) : 0;
+    const hx = cx + Math.sin(tiltRad) * unit * 28;
+    const hy = headBaseY + (1 - Math.cos(tiltRad)) * unit * 18;
+
+    g.fillStyle(col, 0.98);
+    g.fillRect(cx - unit * 13, bodyBaseY - unit * 350, unit * 26, unit * 24);
+    g.fillEllipse(hx, hy, unit * 62, unit * 76);
+
+    // Role cap silhouette
+    if (variant === 'newspaper' || variant === 'postal' || variant === 'guard') {
+      g.fillEllipse(hx, hy - unit * 26, unit * (variant === 'guard' ? 76 : 66), unit * 26);
+      g.fillRect(hx - unit * 28, hy - unit * 22, unit * 56, unit * 8);
+    }
+
+    // Subtle rim-light glint on eyes/hollows only during hollow_eyes / split_mouth visual anomalies
+    if (anomaly === 'hollow_eyes' || (anomaly === 'second_peek' && this.snap.peekCount >= 2)) {
+      g.fillStyle(0x010101, 1);
+      g.fillEllipse(hx - unit * 12, hy - unit * 4, unit * 11, unit * 13);
+      g.fillEllipse(hx + unit * 12, hy - unit * 4, unit * 11, unit * 13);
+    }
+    if (anomaly === 'split_mouth') {
+      g.fillStyle(0x010101, 1);
+      g.fillEllipse(hx, hy + unit * 14, unit * 26, unit * 14);
+    }
   }
 
   public update(time: number, delta: number): void {
@@ -1029,7 +1228,8 @@ class MainHorrorScene extends Phaser.Scene {
     const r = this.peepCurrentRadius;
     const diam = r * 2;
     const enc = this.snap.encounter;
-    const { character, anomaly } = enc;
+    const { character } = enc;
+    const anomaly = this.getVisualAnomaly(enc);
 
     const shakeX =
       this.scareShakeIntensity > 0 ? (Math.random() - 0.5) * this.scareShakeIntensity * 2 : 0;
@@ -1045,7 +1245,7 @@ class MainHorrorScene extends Phaser.Scene {
     this.smoothZoom = Phaser.Math.Linear(this.smoothZoom, desiredZoom, Math.min(1, dt * 6.0));
     const baseDisp = diam * this.smoothZoom;
 
-    // Subtle natural movement — keep image 1:1 undistorted aspect ratio at ALL times!
+    // Subtle natural movement — ONLY freeze breathing/blinking on visual-mode ghosts!
     const isRigidGhost =
       this.scareActiveRunning ||
       anomaly === 'no_shadow' ||
@@ -1069,8 +1269,54 @@ class MainHorrorScene extends Phaser.Scene {
     const vy = this.peepCurrentY + camDriftY + breatheY - cropShiftY;
 
     this.visitorContainer.setPosition(vx, vy);
-    // Keep visitorSprite 100% undistorted 1:1 square aspect ratio
+    // Keep visitorSprite 100% undistorted 1:1 square aspect ratio (subtle eerie tilt for non-silhouette head_tilt!)
+    const headTiltAngle =
+      !character.isSilhouette && anomaly === 'head_tilt'
+        ? character.behindSide === 'left'
+          ? -0.065
+          : 0.065
+        : 0;
+    this.visitorContainer.setRotation(headTiltAngle);
     this.visitorSprite.setDisplaySize(baseDisp, baseDisp);
+
+    // Handle silhouette visitors cleanly inside empty corridor backgrounds
+    if (character.isSilhouette) {
+      const step = anomaly === 'creeping_closer' ? Math.min(this.snap.creepStep, CREEP_SCALES.length - 1) : 0;
+      if (step > this.shownCreepStep) this.triggerBlackoutBlink(140);
+      this.shownCreepStep = step;
+      this.drawSilhouetteVisitor(
+        character,
+        anomaly,
+        baseDisp,
+        breatheY,
+        CREEP_SCALES[step],
+        anomaly === 'second_peek' && this.snap.peekCount >= 2
+      );
+    } else {
+      this.silhouetteGfx.clear();
+    }
+
+    // Extra visual anomaly overlay for non-layered photographic visitors (6 new characters)
+    this.behindGfx.clear();
+    const hasOwnBehind =
+      !character.isSilhouette &&
+      this.textures.exists(`${character.id}_behind`) &&
+      !this.failedKeys.has(`${character.id}_behind`);
+    if (!character.isSilhouette && anomaly === 'behind_figure' && !hasOwnBehind) {
+      const side = character.behindSide === 'left' ? -1 : 1;
+      const sx = ((character.faceX / 100) - 0.5) * baseDisp + side * baseDisp * 0.068;
+      const headY = ((character.faceY / 100) - 0.5) * baseDisp - baseDisp * 0.018;
+      const feetY = ((character.feetY / 100) - 0.5) * baseDisp;
+      this.behindGfx.fillStyle(0x060708, 0.78);
+      this.behindGfx.fillEllipse(sx, headY, baseDisp * 0.056, baseDisp * 0.072);
+      this.behindGfx.fillRoundedRect(
+        sx - baseDisp * 0.044,
+        headY + baseDisp * 0.036,
+        baseDisp * 0.088,
+        Math.max(20, feetY - headY - baseDisp * 0.05),
+        baseDisp * 0.02
+      );
+    }
 
     if (this.floatPerson.visible) {
       if (anomaly === 'creeping_closer') {
@@ -1102,7 +1348,7 @@ class MainHorrorScene extends Phaser.Scene {
     const toLocalX = (pct: number) => (pct / 100 - 0.5) * baseDisp;
     const toLocalY = (pct: number) => (pct / 100 - 0.5) * baseDisp;
 
-    // Static floor shadow erasure lift (only visible on no_shadow anomaly)
+    // Static floor shadow erasure lift (only visible on non-layered no_shadow anomaly)
     this.floorShadowLift
       .setPosition(toLocalX(character.faceX), toLocalY(character.feetY + 3.2))
       .setDisplaySize(
@@ -1110,8 +1356,47 @@ class MainHorrorScene extends Phaser.Scene {
         baseDisp * ((character.shadowHeight + 6.5) / 100)
       );
 
+    // Floating visual hint for new photographic characters without layered floating_bg
+    if (!character.isSilhouette && anomaly === 'floating' && !this.floatPerson.visible) {
+      this.floorShadowLift
+        .setAlpha(0.75)
+        .setPosition(toLocalX(character.faceX), toLocalY(character.feetY + 1.2))
+        .setDisplaySize(baseDisp * (character.shadowWidth / 100), baseDisp * 0.032);
+    }
+
+    // Hollow eyes & split mouth photographic darkness overlays (strictly on visual mode!)
+    const showHollowEyes =
+      !character.isSilhouette &&
+      (anomaly === 'hollow_eyes' ||
+        (anomaly === 'morph_face' && this.snap.morphStage === 'revealed') ||
+        (anomaly === 'second_peek' && this.snap.peekCount >= 2));
+    if (showHollowEyes) {
+      const eSize = Math.max(4, baseDisp * (character.eyeSize / 100) * 1.15);
+      this.hollowEyeLeft
+        .setPosition(toLocalX(character.eyeLeftX), toLocalY(character.eyeY))
+        .setSize(eSize, eSize * 0.92)
+        .setAlpha(anomaly === 'hollow_eyes' ? 0.92 : 0.72);
+      this.hollowEyeRight
+        .setPosition(toLocalX(character.eyeRightX), toLocalY(character.eyeY))
+        .setSize(eSize, eSize * 0.92)
+        .setAlpha(anomaly === 'hollow_eyes' ? 0.92 : 0.72);
+    } else {
+      this.hollowEyeLeft.setAlpha(0);
+      this.hollowEyeRight.setAlpha(0);
+    }
+
+    if (!character.isSilhouette && anomaly === 'split_mouth') {
+      const mw = Math.max(8, baseDisp * (character.mouthWidth / 100) * 1.25);
+      this.splitMouthGfx
+        .setPosition(toLocalX(character.mouthX), toLocalY(character.mouthY))
+        .setSize(mw, mw * 0.56)
+        .setAlpha(0.92);
+    } else {
+      this.splitMouthGfx.setAlpha(0);
+    }
+
     // Subtle brief analog noise burst during creeping_closer
-    if (anomaly === 'creeping_closer' && !this.scareActiveRunning && !this.floatPerson.visible) {
+    if (anomaly === 'creeping_closer' && !this.scareActiveRunning && !this.floatPerson.visible && !character.isSilhouette) {
       this.ambientNoiseTimer += dt;
       if (this.ambientNoiseTimer >= 3.2) {
         this.ambientNoiseTimer = 0;
@@ -1125,8 +1410,8 @@ class MainHorrorScene extends Phaser.Scene {
       .setPosition(toLocalX(character.faceX), toLocalY(character.eyeY + 0.1))
       .setDisplaySize(baseDisp * 0.08, baseDisp * 0.028);
 
-    // Subtle delicate blinking ONLY on living normal people (never on rigid anomalies!)
-    const canBlink = !isRigidGhost && !this.scareActiveRunning;
+    // Subtle delicate blinking ONLY on living normal people & dialogue-only ghosts!
+    const canBlink = !character.isSilhouette && !isRigidGhost && !this.scareActiveRunning;
     if (canBlink) {
       this.blinkTimer += dt;
       if (!this.isBlinkingNow && this.blinkTimer >= this.nextBlinkDelay) {
@@ -1153,7 +1438,7 @@ class MainHorrorScene extends Phaser.Scene {
       this.blinkRight.setAlpha(0);
     }
 
-    // Realistic fluorescent light flicker simulation
+    // Realistic fluorescent light flicker simulation (NEVER triggered on dialogue-only ghosts!)
     this.flickerTimer += dt;
     this.tensionFlickerBoost = Math.max(0, this.tensionFlickerBoost - dt * 1.4);
 
@@ -1177,6 +1462,12 @@ class MainHorrorScene extends Phaser.Scene {
         this.flickerAlpha = Math.random() < 0.08 ? 0.11 : 0.015;
       }
     }
+
+    const bloodAlpha =
+      anomaly === 'blood_tint' && !this.scareActiveRunning
+        ? 0.22 + Math.sin(tSec * 2.4) * 0.06
+        : 0;
+    this.bloodTintRect.setAlpha(bloodAlpha);
 
     const baseDark = this.scareActiveRunning ? this.scareDarkness : this.flickerAlpha;
     this.corridorDarken.setAlpha(Math.min(0.68, baseDark));
