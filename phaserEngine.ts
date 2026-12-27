@@ -1061,7 +1061,11 @@ class MainHorrorScene extends Phaser.Scene {
       return own('floating_bg');
     }
     // 黒い目は、覗いた最初からそうなっている
-    if (anomaly === 'hollow_eyes' && usable(own('hollow'))) return own('hollow');
+    const blackEyes =
+      anomaly === 'hollow_eyes' ||
+      (anomaly === 'second_peek' && this.snap.peekCount >= 2) ||
+      (anomaly === 'morph_face' && this.snap.morphStage === 'revealed');
+    if (blackEyes && usable(own('hollow'))) return own('hollow');
     // 背後の人影は、覗いた最初から立っている
     if (anomaly === 'behind_figure' && usable(own('behind'))) return own('behind');
     if (anomaly === 'creeping_closer' && usable(own('bg')) && usable(own('person_shadow'))) {
@@ -1479,7 +1483,8 @@ class MainHorrorScene extends Phaser.Scene {
       !character.isSilhouette &&
       this.textures.exists(`${character.id}_behind`) &&
       !this.failedKeys.has(`${character.id}_behind`);
-    if (!isMonster && !character.isSilhouette && anomaly === 'behind_figure' && !hasOwnBehind) {
+    // コードで描く仮の人影は使わない（専用画像がある人だけがこの異変になる）
+    if (false as boolean && !hasOwnBehind) {
       const side = character.behindSide === 'left' ? -1 : 1;
       const sx = ((character.faceX / 100) - 0.5) * baseDisp + side * baseDisp * 0.068;
       const headY = ((character.faceY / 100) - 0.5) * baseDisp - baseDisp * 0.018;
@@ -1541,8 +1546,13 @@ class MainHorrorScene extends Phaser.Scene {
         .setDisplaySize(baseDisp * (character.shadowWidth / 100), baseDisp * 0.032);
     }
 
+    // ぼかしを重ねる仮の影消しは使わない
+    this.floorShadowLift.setAlpha(0);
+
     // Hollow eyes & split mouth photographic darkness overlays (strictly on visual mode!)
+    // 丸を重ねる仮の黒目は使わず、専用画像だけを使う
     const showHollowEyes =
+      (false as boolean) &&
       !character.isSilhouette &&
       (anomaly === 'hollow_eyes' ||
         (anomaly === 'morph_face' && this.snap.morphStage === 'revealed') ||
@@ -1562,7 +1572,7 @@ class MainHorrorScene extends Phaser.Scene {
       this.hollowEyeRight.setAlpha(0);
     }
 
-    if (!character.isSilhouette && anomaly === 'split_mouth') {
+    if ((false as boolean) && anomaly === 'split_mouth') {
       const mw = Math.max(8, baseDisp * (character.mouthWidth / 100) * 1.25);
       this.splitMouthGfx
         .setPosition(toLocalX(character.mouthX), toLocalY(character.mouthY))
